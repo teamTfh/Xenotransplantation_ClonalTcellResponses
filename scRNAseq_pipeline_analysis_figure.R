@@ -29,11 +29,13 @@ library(rstatix)
 library(sctransform)
 library(SeuratDisk)
 library(ggpubr)
+library(ggplot2)
+library(patchwork)
 
 sessionInfo()
 
 #Figure 2 ----
-##2G ----
+##2K ----
 
 #left: clonotypic families
 inputdata <- read_excel("turboGliph_input_data.xlsx", sheet = "kidney")
@@ -181,7 +183,7 @@ pred.mmn30 <- ggpredict(nmod_try2, terms=c("time"))
 ggplot(pred.mmn30) + geom_line(aes(x = x, y = predicted), linewidth=1.5, color='#56B4E9',alpha=0.4) + geom_ribbon(aes(x = x, ymin = conf.low, ymax = predicted), fill = "#56B4E9", alpha = 0.15) + geom_ribbon(aes(x = x, ymin = predicted, ymax = conf.high), fill = "#56B4E9", alpha = 0.15) + geom_point(data = y, aes(x = time, y = DistanceFromGermline_mean, group=V, color=V)) + geom_line(data = y, aes(x = time, y = DistanceFromGermline_mean, group=V, color=V)) + theme_classic() + ggtitle("Circulating Xenograft-derived IgH families") + xlab("day") + ylab("Number of mutations") + theme(plot.title = element_text(hjust = 0.5)) + guides(fill=guide_legend(title="V gene")) + theme(axis.line = element_line(color='black'), plot.background = element_blank(), panel.grid.minor = element_blank(), panel.grid.major = element_blank()) + theme(axis.text = element_text(colour = "black"))
 #ggsave("LMM_vgene.pdf")
 
-##S2I-J ----
+##S2M-N ----
 bcr <- read.csv("bcr_germline_2.csv")
 bcr2 <- bcr[,c("DistanceFromGermline","bestVHit","tree_timepoint","timepoint")]
 
@@ -200,17 +202,105 @@ y$left <- NULL
 colnames(y) <- c("DistanceFromGermline_mean", "tree_timepoint", "tree","timepoint","time")
 y$time <- as.numeric(y$time)
 
-##S2I
+##S2M
 y2 <- subset(y, tree == "137")
 
 ggplot(data=y2, aes(x=time, y=DistanceFromGermline_mean, group=tree, color=tree)) + geom_line() + geom_point() + theme(legend.position="none")  + theme_classic() + ggtitle("Tree 137",subtitle="Tree 137") + xlab("day") + ylab("Number of mutations") +  theme(plot.title = element_text(hjust = 0.5)) + theme(plot.subtitle = element_text(hjust = 0.5)) + theme(axis.line = element_line(color='black'), plot.background = element_blank(), panel.grid.minor = element_blank(), panel.grid.major = element_blank()) + theme(axis.text = element_text(colour = "black")) + theme(legend.position="none") + theme(text = element_text(size = 14)) + theme(plot.subtitle = element_text(size = 18, face = "bold"))
 #ggsave("tree137.pdf", height=4, width=6)
 
-##S2J
+##S2N
 y2 <- subset(y, tree == "2670")
 
 ggplot(data=y2, aes(x=time, y=DistanceFromGermline_mean, group=tree, color=tree)) + geom_line() + geom_point() + theme(legend.position="none")  + theme_classic() + ggtitle("Tree 2670",subtitle="Tree 2670") + xlab("day") + ylab("Number of mutations") +  theme(plot.title = element_text(hjust = 0.5)) + theme(plot.subtitle = element_text(hjust = 0.5)) + theme(axis.line = element_line(color='black'), plot.background = element_blank(), panel.grid.minor = element_blank(), panel.grid.major = element_blank()) + theme(axis.text = element_text(colour = "black")) + scale_color_manual(values=c("#00A9FF")) + theme(legend.position="none") + theme(text = element_text(size = 14)) + theme(plot.subtitle = element_text(size = 18, face = "bold"))
 #ggsave("tree2670.pdf", height = 4, width=6)
+
+# ---- Supplemental Figure 2I-L: circulating B-cell RNA ----
+bcell <- readRDS(path.expand("~/Downloads/bcell.rds"))
+b_meta <- bcell@meta.data
+b_cells <- rownames(b_meta)[b_meta$cell_type == "B cells" &
+                              b_meta$scDblFinder.class == "singlet"]
+genes <- c("BCL6", "ICOSLG", "CD40", "PRDM1", "MKI67")
+b_expr <- t(as.matrix(GetAssayData(bcell, assay = "RNA", layer = "data")[genes, b_cells]))
+b_data <- data.frame(cell = b_cells, day = as.numeric(as.character(b_meta[b_cells, "time_point"])),
+                     subtype = b_meta[b_cells, "predicted.celltype.l2"], b_expr,
+                     check.names = FALSE)
+rm(bcell, b_expr)
+stopifnot(nrow(b_data) == 2032L)
+
+b_out <- Sys.getenv("BCELL_S2_OUTPUT_DIR", unset = path.expand("~/Downloads/S2I_L_Bcell_plots"))
+dir.create(b_out, recursive = TRUE, showWarnings = FALSE)
+
+# S2I-K: one violin per gene; exclude day -1 as in the manuscript.
+b_time <- b_data[b_data$day != -1, ]
+b_days <- sort(unique(b_time$day))
+b_time$day_group <- factor(b_time$day, levels = b_days)
+anchor_day <- c(-1, 10, 21, 25, 33, 37, 49, 59, 61)
+anchor_rgb <- col2rgb(c("#DC9B93", "#C4A776", "#8FBB70", "#45B56D",
+                        "#28B39B", "#22BDC2", "#94ABD1", "#B184B5", "#BA8CB1"))
+day_rgb <- sapply(1:3, function(i) approx(anchor_day, anchor_rgb[i, ], xout = b_days, rule = 2)$y)
+day_colours <- setNames(rgb(day_rgb[, 1], day_rgb[, 2], day_rgb[, 3],
+                            maxColorValue = 255), as.character(b_days))
+
+for (g in c("BCL6", "ICOSLG", "CD40")) {
+  z <- data.frame(day = b_time$day, day_group = b_time$day_group,
+                  expression = b_time[[g]])
+  violin_days <- b_days[sapply(b_days, function(day) {
+    v <- z$expression[z$day == day]
+    length(v) >= 10 && length(unique(v)) > 1
+  })]
+  p <- ggplot(z, aes(day_group, expression, fill = day_group)) +
+    geom_violin(data = z[z$day %in% violin_days, ], scale = "width", trim = TRUE,
+                width = .88, colour = "black", linewidth = .35, alpha = .9, adjust = 1) +
+    geom_point(position = position_jitter(width = .16, height = 0, seed = 20261116),
+               colour = "black", size = .55, stroke = 0) +
+    scale_fill_manual(values = day_colours, drop = FALSE) +
+    scale_x_discrete(drop = FALSE, expand = expansion(add = .55)) +
+    scale_y_continuous(breaks = scales::breaks_pretty(n = 5),
+                       expand = expansion(mult = c(.025, .06))) +
+    labs(x = "Day", y = bquote(italic(.(g)) ~ "expression level")) +
+    theme_classic(base_size = 13, base_family = "Arial") +
+    theme(legend.position = "none", axis.text = element_text(colour = "black", size = 13),
+          axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
+          axis.title = element_text(size = 15), axis.title.y = element_text(margin = margin(r = 8)),
+          axis.title.x = element_text(margin = margin(t = 5)),
+          axis.line = element_line(linewidth = .45), axis.ticks = element_line(linewidth = .35),
+          axis.ticks.length = grid::unit(1.3, "mm"), plot.margin = margin(8, 10, 6, 6))
+  panel <- c(BCL6 = "S2I", ICOSLG = "S2J", CD40 = "S2K")[[g]]
+  quartz(file = file.path(b_out, paste0(panel, "_", g, ".pdf")), type = "pdf",
+         width = 9.6, height = 4.4, family = "Arial", bg = "white")
+  print(p)
+  dev.off()
+}
+
+# S2L: PRDM1 and MKI67 across the four saved B-cell annotations, all days.
+b_groups <- c("B naive", "B intermediate", "B memory", "Plasmablast")
+b_data$group <- factor(b_data$subtype, levels = b_groups)
+b_colours <- c("B naive" = "#6BAED6", "B intermediate" = "#67C39D",
+               "B memory" = "#A78BC2", "Plasmablast" = "#F47A74")
+b_labels <- c("B naive" = "Naive", "B intermediate" = "Intermediate",
+              "B memory" = "Memory", "Plasmablast" = "Plasmablast")
+plots <- lapply(c("PRDM1", "MKI67"), function(g) {
+  z <- data.frame(group = b_data$group, expression = b_data[[g]])
+  ggplot(z, aes(group, expression, fill = group)) +
+    geom_violin(width = .95, scale = "width", trim = TRUE,
+                colour = "#353535", linewidth = .45) +
+    geom_point(position = position_jitter(width = .25, height = 0, seed = 20261116),
+               size = .42, colour = "black", stroke = 0) +
+    scale_fill_manual(values = b_colours) +
+    scale_x_discrete(labels = b_labels, expand = expansion(add = .55)) +
+    scale_y_continuous(breaks = scales::breaks_pretty(n = 4),
+                       expand = expansion(mult = c(.025, .06))) +
+    labs(x = NULL, y = bquote(italic(.(g)) ~ "expression level")) +
+    theme_classic(base_size = 12, base_family = "Arial") +
+    theme(legend.position = "none", axis.text = element_text(colour = "black"),
+          axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
+          axis.title.y = element_text(size = 13, margin = margin(r = 6)),
+          axis.line = element_line(linewidth = .4), axis.ticks = element_line(linewidth = .4),
+          plot.margin = margin(6, 7, 5, 4))
+})
+quartz(file = file.path(b_out, "S2L_PRDM1_MKI67.pdf"), type = "pdf",
+       width = 7.2, height = 3.8, family = "Arial", bg = "white")
+print(plots[[1]] + plots[[2]])
 
 #Figure 3 ----
 ##3E ----
@@ -225,29 +315,125 @@ p2 <- DimPlot(object, group.by = "seurat_clusters",raster=F, label = F, repel=T,
 #ggsave("3E2.pdf", width = 4, height = 3.5)
 
 ##3F ----
-object <- readRDS("kcluster.rds")
+# Activated clusters 0, 6, 7, 9 versus naive T cells in unsorted PBMC 3' RNA.
+# The original clustered T-cell object is saved here as keatingTcells.rds.
+input_file <- path.expand("~/Downloads/keatingTcells.rds")
+network_file <- "collectri_human_frozen.csv"
+if (!file.exists(network_file))
+  network_file <- path.expand("~/Documents/Xeno_manuscript/activated_TF_regulatory_analysis/resources/collectri_human_frozen.csv")
+if (!file.exists(network_file)) stop("CollecTRI network CSV not found: ", network_file)
+output_file <- "Figure3F_inferred_regulator_activity.pdf"
 
-comparisons <- list(c("0", "6"), c("0","7"), c("0","9"), c("6","7"),c("6","9"),c("7","9"))
+# decoupleR 2.9.7 was used for the manuscript figure.
+local_library <- path.expand("~/Documents/Xeno_manuscript/activated_TF_regulatory_analysis/R_library")
+if (dir.exists(local_library)) .libPaths(c(local_library, .libPaths()))
+library(Matrix)
+library(decoupleR)
+library(limma)
+library(ggplot2)
+library(ggrepel)
 
-library(ggpubr)
+object3 <- readRDS(input_file)
+rna <- SeuratObject::LayerData(object3[["RNA"]], layer = "data")
+m <- object3@meta.data
+rm(object3)                               # Free memory after extracting the needed data.
+invisible(gc())
+m$cluster <- as.character(m$seurat_clusters)
+m$sample <- as.character(m$sample_id)
+m$day <- as.numeric(as.character(m$time_point))
+singlet <- m$scDblFinder.class == "singlet"
+activated <- singlet & m$cluster %in% c("0", "6", "7", "9")
+naive <- singlet & m$cell_type2 == "T" &
+  m$predicted.celltype.l2 %in% c("CD4 Naive", "CD8 Naive") &
+  !m$cluster %in% c("0", "6", "7", "9")
 
-VlnPlot(object, features = c("CD8A","HLA-DRB1"), ncol=2,
-        pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
+# Keep genes detected in at least five cells from either comparison group.
+genes <- rownames(rna)[Matrix::rowSums(rna[, activated | naive, drop = FALSE] > 0) >= 5]
 
-#ANOVA stats for figure
-vln <- VlnPlot(object, features = c("CD8A","HLA-DRB1"), ncol=2,
-        pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
+network_file <- path.expand(
+  "~/Documents/Xeno_manuscript/activated_TF_regulatory_analysis/resources/collectri_human_frozen.csv"
+)
+net <- read.csv(network_file)
+net <- net[net$target %in% genes, ]
+targets_per_TF <- tapply(net$target, net$source, function(x) length(unique(x)))
+net <- net[net$source %in% names(targets_per_TF[targets_per_TF >= 10]), ]
 
-vlncd8a <- vln[[1]][["data"]]
-vlnhladrb1<- vln[[2]][["data"]]
+# Average each group's saved RNA values within each blood sample.
+profiles <- list()
+profile_info <- list()
+for (group in c("Activated", "Naive")) {
+  gate <- if (group == "Activated") activated else naive
+  for (sample in unique(m$sample)) {
+    cells <- which(gate & m$sample == sample)
+    if (length(cells) == 0) next
+    name <- paste(group, sample, sep = "__")
+    profiles[[name]] <- Matrix::rowMeans(rna[genes, cells, drop = FALSE])
+    profile_info[[name]] <- data.frame(name, group, sample,
+                                       day = unique(m$day[cells]), n_cells = length(cells))
+  }
+}
+profile_info <- do.call(rbind, profile_info)
+profile_matrix <- do.call(cbind, profiles)
 
-cd8a <- aov(CD8A ~ ident, data = vlncd8a) %>% tukey_hsd()
-hladrb1 <- aov(`HLA-DRB1` ~ ident, data = vlnhladrb1) %>% tukey_hsd()
+# Infer activity from signed CollecTRI target-gene expression footprints.
+activity <- decoupleR::run_ulm(mat = profile_matrix, network = net,
+  .source = "source", .target = "target", .mor = "mor", minsize = 10,
+  center = FALSE)
+scores <- matrix(NA_real_, nrow = length(unique(activity$source)),
+  ncol = ncol(profile_matrix),
+  dimnames = list(sort(unique(activity$source)), colnames(profile_matrix)))
+scores[cbind(match(activity$source, rownames(scores)),
+             match(activity$condition, colnames(scores)))] <- activity$score
 
-#try CD4 (3F WITH CD4)
-# VlnPlot(object, features = c("CD8A","CD4"), ncol=2,
-#         pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
-# #ggsave("3G_withCD4.pdf", height=8, width=10)
+# Pair activated and naive groups from the same sample; require >=10 cells each.
+a <- subset(profile_info, group == "Activated" & n_cells >= 10)
+n <- subset(profile_info, group == "Naive" & n_cells >= 10)
+paired_samples <- intersect(a$sample, n$sample)
+paired_samples <- paired_samples[order(m$day[match(paired_samples, m$sample)])]
+a <- a[match(paired_samples, a$sample), ]
+n <- n[match(paired_samples, n$sample), ]
+difference <- scores[, a$name, drop = FALSE] - scores[, n$name, drop = FALSE]
+fit <- limma::eBayes(limma::lmFit(difference, matrix(1, ncol(difference), 1)))
+results <- limma::topTable(fit, coef = 1, number = Inf, sort.by = "none")
+results$TF <- rownames(results)
+results$x <- results$logFC           # Mean paired activity difference, not log2 fold change.
+results$y <- -log10(pmax(results$adj.P.Val, .Machine$double.xmin))
+
+# Label the biologically-relevant panel used in the manuscript figure. The full list is in Supplemental Table 3.
+panel <- c("TCF7", "LEF1", "FOXO1", "KLF2", "BACH2", "TBX21", "EOMES",
+           "PRDM1", "RUNX3", "NFATC2", "AP1", "NFKB1", "REL", "RELA",
+           "CIITA", "IRF4", "BATF", "STAT1", "STAT2", "IRF1", "IRF7", "IRF9")
+labels <- results[results$TF %in% panel, ] # BACH2 lacks enough expressed targets.
+labels$group <- ifelse(labels$adj.P.Val >= 0.05, "Not significant",
+                       ifelse(labels$x > 0, "Activated-associated", "Naive-associated"))
+colors <- c("Activated-associated" = "firebrick3",
+            "Naive-associated" = "steelblue", "Not significant" = "#666666")
+
+p3F <- ggplot(results, aes(x, y)) +
+  geom_point(color = "grey80", alpha = .5, size = 1.8) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50", linewidth = .45) +
+  geom_point(data = labels, aes(color = group), alpha = .85, size = 2.2) +
+  geom_text_repel(data = labels, aes(label = TF, color = group), size = 3.5,
+                  seed = 20261110, max.overlaps = Inf, force = 12,
+                  max.iter = 20000, max.time = 3, box.padding = .48,
+                  point.padding = .3, min.segment.length = 0,
+                  segment.curvature = -.03, segment.ncp = 3,
+                  segment.angle = 50, segment.alpha = .45) +
+  scale_color_manual(values = colors) +
+  scale_x_continuous(expand = expansion(mult = c(.12, .16))) +
+  scale_y_continuous(expand = expansion(mult = c(.04, .1))) +
+  theme_classic(base_size = 12, base_family = "Arial") +
+  theme(legend.position = "none", plot.title = element_text(size = 15),
+        plot.margin = margin(10, 18, 8, 8)) +
+  labs(title = "Inferred transcriptional regulator activity",
+       x = "Naive-associated  ←  Inferred activity difference  →  Activated-associated",
+       y = expression(-log[10]("adjusted P")))
+
+quartz(file = output_file, type = "pdf", width = 7.8, height = 6.1,
+       family = "Arial", bg = "white")
+print(p3F)
+dev.off()
+write.csv(results, "Figure3F_all_regulators.csv", row.names = FALSE)
 
 ##3G ----
 #object <- readRDS("kcluster.rds")
@@ -286,7 +472,33 @@ all$total <- (((all$Freq)/(all$time_total))*100)
 ggplot(all, aes(fill=Var1, y=total, x = Var2)) + geom_bar(position="stack",stat="identity") & theme_bw() & ggtitle("Activated T cells over time") & xlab("day") & ylab("Proportion of activated T cells") & scale_fill_discrete(name = "cluster")  & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
 #ggsave("3G_barplot_proportion.pdf") 
 
-##3H-----
+##3H ----
+                  
+object <- readRDS("kcluster.rds")
+
+comparisons <- list(c("0", "6"), c("0","7"), c("0","9"), c("6","7"),c("6","9"),c("7","9"))
+
+library(ggpubr)
+
+VlnPlot(object, features = c("CD8A","HLA-DRB1"), ncol=2,
+        pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
+
+#ANOVA stats for figure
+vln <- VlnPlot(object, features = c("CD8A","HLA-DRB1"), ncol=2,
+        pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
+
+vlncd8a <- vln[[1]][["data"]]
+vlnhladrb1<- vln[[2]][["data"]]
+
+cd8a <- aov(CD8A ~ ident, data = vlncd8a) %>% tukey_hsd()
+hladrb1 <- aov(`HLA-DRB1` ~ ident, data = vlnhladrb1) %>% tukey_hsd()
+
+#try CD4 (3H WITH CD4)
+# VlnPlot(object, features = c("CD8A","CD4"), ncol=2,
+#         pt.size = 0.1, group.by = "seurat_clusters") & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns")), tip.length=0.01, step.increase=0.1) & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & theme(axis.line = element_line(color='black')) & theme(axis.text = element_text(colour = "black")) & theme(plot.title.position = 'plot',plot.title = element_text(hjust = 0.5))
+# #ggsave("3H_withCD4.pdf", height=8, width=10)
+
+##3I-----
 library(SCPA)
 library(msigdbr)
 library(Seurat)
@@ -386,7 +598,7 @@ d <- plot_heatmap(scpa_out.7,row_fontsize=8, column_fontsize=10,
                   show_row_names = T, scale_breaks=4)
 
 #save heatmap
-#pdf(file = "C:/project/4B.pdf")
+#pdf(file = "C:/project/3I.pdf")
 # plot_heatmap(scpa_out.7,row_fontsize=8, column_fontsize=10,
 #              column_names = c("-1", "0", "10","12", "14", "17", "21","25","28","33", "37", "39", "42","49","56","59", "61"),
 #              cluster_columns = F,
@@ -485,57 +697,79 @@ table(object$seurat_clusters)
 #saveRDS(object, "kcluster.rds")
 #object <- readRDS("kcluster.rds")
 
-##S3D ----
+##S3C ----
 #object <- readRDS("kcluster.rds")
 t1 <- subset(object, days == "-1" | days == "25" | days == "33" | days == "37" | days == "39" | days == "42"| days == "49")
 
 p1 <- DimPlot(t1, label = F, group.by = "seurat_clusters", split.by="days") & theme(panel.border = element_rect(colour = "black", fill=NA, linewidth=0.25));p1  & theme(text = element_text(size = 14)) & theme(axis.text=element_text(size=14),axis.title=element_text(size=14)) & theme(plot.title = element_text(size = 14, face = "bold"),legend.title=element_text(size=14),legend.text=element_text(size=14)) & ggtitle("Activated T cells over time") & theme(axis.line = element_line(linewidth = 0.25))#& theme(plot.margin = unit(c(1,1,1,1), "in"))
 #ggsave("3F.pdf", width = 12, height = 3.5)
 
-##S3E ----
-#object <- readRDS("kcluster.rds")
-object0 <- subset(object, seurat_clusters == "0")
-
-comparisons <- list(c("0", "6"), c("0","7"), c("0","9"), c("6","7"),c("6","9"),c("7","9"))
-
+##S3D ----
+# `object` is the cluster 0/6/7/9 subset created above.
 library(ggpubr)
-
-#top plot
-DefaultAssay(object) <- "RNA"
-
-#anova calculation
-vln <- VlnPlot(object, features = c("IFNG"), split.by= "seurat_clusters", group.by = "seurat_clusters", split.plot=F, cols=c("red","blue","green","yellow")) + theme(legend.position = 'right') & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns"), step.increase=0.10))
-
-vlnifng <- vln[[1]][["data"]]
-ifng <- aov(IFNG ~ ident, data = vlnifng) %>% tukey_hsd()
-
-#for figure
-p1 <- VlnPlot(object, features = c("IFNG"), split.by= "seurat_clusters", group.by = "seurat_clusters", split.plot=F, cols=c("red","blue","green","yellow")) + theme(legend.position = 'right') & ylim(0,5) & stat_compare_means(comparisons = comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns"), step.increase=0.10)) & theme(legend.position = 'none')
-#ggsave("vln_cytokines_top.pdf", height = 6, width = 16)
-
-#bottom plot
-
-#find possible combinations for days
-list1 <- c(-1,12,14,17,21,25,28,33,37,39,42,49,59,61)
-list2 <- c(-1,12,14,17,21,25,28,33,37,39,42,49,59,61)
-all_combinations <- expand.grid(list1=list1, list2=list2)
-comparisons <- list(c("12","-1"),c("14","-1"),c("17","-1"),c("21","-1"),c("25","-1"),c("28","-1"),c("33","-1"),c("37","-1"),c("39","-1"),c("42","-1"),c("49","-1"),c("59","-1"),c("61","-1"),c("14","12"),c("17","12"),c("21","12"),c("25","12"),c("28","12"),c("33","12"),c("37","12"),c("39","12"),c("42","12"),c("49","12"),c("59","12"),c("61","12"),c("17","14"),c("21","14"),c("25","14"),c("28","14"),c("33","14"),c("37","14"),c("39","14"),c("42","14"),c("49","14"),c("59","14"),c("61","14"),c("21","17"),c("25","17"),c("28","17"),c("33","17"),c("37","17"),c("39","17"),c("42","17"),c("49","17"),c("59","17"),c("61","17"),c("25","21"),c("28","21"),c("33","21"),c("37","21"),c("39","21"),c("42","21"),c("49","21"),c("59","21"),c("61","21"),c("28","25"),c("33","25"),c("37","25"),c("39","25"),c("42","25"),c("49","25"),c("59","25"),c("61","25"),c("33","28"),c("37","28"),c("39","28"),c("42","28"),c("49","28"),c("59","28"),c("61","28"),c("37","33"),c("39","33"),c("42","33"),c("49","33"),c("59","33"),c("61","33"),c("39","37"),c("42","37"),c("49","37"),c("59","37"),c("61","37"),c("42","39"),c("49","39"),c("59","39"),c("61","39"),c("49","42"),c("59","42"),c("61","42"),c("59","49"),c("61","49"),c("61","59"))
-
-vln2 <- VlnPlot(object0, features = c("IFNG"), group.by = "days") + theme(legend.position = 'right') & ylim(0,25)  & stat_compare_means(comparisons=comparisons,symnum.args = list(cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, Inf), symbols = c("****", "***", "**", "*", "ns"), step.increase=0.50))
-
-vlnifng <- vln2[[1]][["data"]]
-
-ifng <- aov(IFNG ~ ident, data = vlnifng) %>% tukey_hsd()
-
-DefaultAssay(object0) <- "RNA"
-
-p2 <- VlnPlot(object0, features = c("IFNG"), group.by = "days") + theme(legend.position = 'right') & ylim(-0.01,2.5) & theme(legend.position = 'none');p2
-
 library(patchwork)
-p1/ p2
-#ggsave("3I.pdf", height = 10, width = 8)
+DefaultAssay(object) <- "RNA"
+s3 <- subset(object, cells = colnames(object)[object$scDblFinder.class == "singlet"])
+s3$days <- factor(as.character(s3$days), levels = sort(unique(as.numeric(as.character(s3$days)))))
+s3_0 <- subset(s3, seurat_clusters == "0")
+# Test the saved RNA values, not the small display jitter added by VlnPlot().
+d <- FetchData(s3, vars = c("IFNG", "IL32", "seurat_clusters", "days"), layer = "data")
+stopifnot(nrow(d) == 2751)
+dir.create("S3D_S3E_stats", showWarnings = FALSE)
 
-##S3F ----
+cluster_cols <- c("#E0887C", "#95B755", "#6FC2C8", "#A98EC0")
+day_cols <- c("#DC9B93", "#BAAA74", "#B0AE73", "#A2B372", "#8FBB70",
+              "#45B56D", "#3AB47E", "#28B39B", "#22BDC2", "#35BAC4",
+              "#51B5C8", "#94ABD1", "#B184B5", "#BA8CB1")
+
+for (gene in c("IL32", "IFNG")) {
+  p1 <- VlnPlot(s3, features = gene, group.by = "seurat_clusters",
+                cols = cluster_cols, pt.size = .1)[[1]]
+  v <- data.frame(ident = factor(d$seurat_clusters, levels = c("0", "6", "7", "9")),
+                  value = d[[gene]])
+  stats <- compare_means(value ~ ident, v, method = "wilcox.test",
+                         p.adjust.method = "bonferroni")
+  stats$p.adj <- pmin(1, 6 * stats$p)
+  stats$stars <- as.character(cut(stats$p.adj, c(-Inf, 1e-4, 1e-3, 1e-2, .05, Inf),
+                                  labels = c("****", "***", "**", "*", "ns")))
+  stats$y.position <- 3 + .28 * (seq_len(nrow(stats)) - 1)
+  p1 <- p1 + stat_pvalue_manual(stats, label = "stars", tip.length = .008,
+                                inherit.aes = FALSE) + ylim(-.2, 5.2) +
+    labs(title = gene, x = "Cluster", y = "Expression level") +
+    theme(legend.position = "none", plot.title = element_text(hjust = .5))
+
+  p2 <- VlnPlot(s3_0, features = gene, group.by = "days",
+                cols = day_cols, pt.size = .1)[[1]]
+  time <- data.frame(day = droplevels(d$days[d$seurat_clusters == "0"]),
+                     value = d[[gene]][d$seurat_clusters == "0"])
+  n <- table(time$day)
+  days_tested <- names(n)[n >= 10]
+  kw <- kruskal.test(value ~ day, subset(time, day %in% days_tested))$p.value
+  time_pw <- compare_means(value ~ day, subset(time, day %in% days_tested),
+                           method = "wilcox.test", p.adjust.method = "bonferroni")
+  time_pw$p.adj <- pmin(1, nrow(time_pw) * time_pw$p)
+  ymax <- 1.2 * max(time$value)
+  p2 <- p2 + ylim(-.01, ymax) +
+    annotate("text", x = length(n), y = .96 * ymax, hjust = 1, size = 3.2,
+             label = paste0("Kruskal-Wallis P = ", formatC(kw, format = "e", digits = 2))) +
+    labs(title = paste(gene, "expression in cluster 0 over time"),
+         x = "Day", y = "Expression level") +
+    theme(legend.position = "none", axis.text.x = element_text(angle = 45, hjust = 1),
+          plot.title = element_text(hjust = .5))
+
+  out <- file.path("S3D_S3E_stats", gene)
+  write.csv(stats, paste0(out, "_cluster_stats.csv"), row.names = FALSE)
+  write.csv(time_pw, paste0(out, "_time_posthoc.csv"), row.names = FALSE)
+  write.csv(data.frame(day = names(n), cells = as.integer(n)),
+            paste0(out, "_time_counts.csv"), row.names = FALSE)
+  ggsave(paste0(out, "_clusters.pdf"), p1, width = 4.4, height = 4.53)
+  ggsave(paste0(out, "_cluster0_over_time.pdf"), p2, width = 8, height = 4.2)
+  top <- wrap_plots(plot_spacer(), p1, plot_spacer(), widths = c(1.8, 4.4, 1.8))
+  ggsave(paste0(out, "_clusters_and_time.pdf"),
+         wrap_plots(top, p2, ncol = 1, heights = c(4.53, 4.2)), width = 8, height = 8.73)
+}
+
+##S3E ----
 #object <- readRDS("kcluster.rds")
 
 VlnPlot(object, features = c("CD38","HLA-DRA","TBX21","KLRD1"), ncol=2,
